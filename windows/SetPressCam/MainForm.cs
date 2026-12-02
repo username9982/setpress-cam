@@ -154,7 +154,7 @@ namespace SetPressCam
             };
             Func<string, Label> lbl = t => Ui.Label(t, Ui.Font, Ui.BAR_TEXT);
             var modes = new List<Control>();
-            foreach (var (key, label) in new[] { ("draw", "作図"), ("move", "移動"), ("dim", "寸法"), ("layout", "割付") })
+            foreach (var (key, label) in new[] { ("draw", "作図"), ("move", "移動"), ("bend", "曲げ"), ("dim", "寸法"), ("layout", "割付") })
             {
                 var k = key;
                 modeButtons[key] = btn(label, () => SetMode(k));
@@ -494,8 +494,92 @@ namespace SetPressCam
             props.Location = new System.Drawing.Point(Math.Max(0, stage.ClientSize.Width - props.Width - Ui.S(12)), Ui.S(12));
         }
 
+        // 「曲げ」で曲げ線を 1 本選んだときの欄: 角度と向き（山・谷）
+        void UpdateBendProps()
+        {
+            var l = ed.SelectedBend();
+            props.Visible = l != null;
+            if (l == null) { propsSig = ""; return; }
+            string sig = "bend:" + l.Id;
+            if (sig != propsSig)
+            {
+                propsSig = sig;
+                props.SuspendLayout();
+                foreach (Control c in props.Controls.Cast<Control>().ToList()) c.Dispose();
+                props.Controls.Clear();
+                var t = new TableLayoutPanel
+                {
+                    AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, BackColor = Color.White,
+                    Location = new System.Drawing.Point(Ui.S(12), Ui.S(12)), Margin = Padding.Empty,
+                };
+                Func<Control, Control> add = c => { c.Margin = new Padding(0, 0, 0, Ui.S(8)); t.Controls.Add(c); return c; };
+                var title = Ui.Para("", 16, Color.Black, 300);
+                title.Font = Ui.Bold;
+                title.Name = "title";
+                add(title);
+                Func<string, int, Label> rowLabel = (text, h) =>
+                {
+                    var pl = new Label { Text = text, AutoSize = true, Font = Ui.Font, UseMnemonic = false, MinimumSize = new Size(Ui.S(128), 0) };
+                    pl.Margin = new Padding(0, Math.Max(0, (h - pl.PreferredHeight) / 2), Ui.S(6), 0);
+                    return pl;
+                };
+                // 曲げ角度
+                var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Color.White };
+                var box = new InputBox(100);
+                box.Box.Name = "angle";
+                row.Controls.Add(rowLabel("曲げ角度", box.Height));
+                box.Margin = new Padding(0, 0, Ui.S(6), 0);
+                row.Controls.Add(box);
+                var unit = Ui.Label("°", Ui.F(14), Ui.NOTE);
+                unit.Margin = new Padding(0, (box.Height - unit.PreferredHeight) / 2, Ui.S(6), 0);
+                row.Controls.Add(unit);
+                var ok = new FlatButton("決定", null, 36, 0, 10, 14);
+                ok.Margin = new Padding(0, (box.Height - ok.Height) / 2, 0, 0);
+                row.Controls.Add(ok);
+                Action go = () =>
+                {
+                    double v = ParseFloat(box.Text);
+                    box.Box.Modified = false;
+                    BeginInvoke(new Action(() => { if (double.IsNaN(v)) { propsSig = ""; UpdateUi(); } else if (!ed.SetBend(v, null)) { propsSig = ""; UpdateUi(); } }));
+                };
+                box.Box.Leave += (s, e) => { if (box.Box.Modified) go(); };
+                Ui.ConfirmOnEnter(box.Box, go, () => canvas);
+                ok.Pressed += go;
+                add(row);
+                // 向き
+                var dirRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Color.White };
+                dirRow.Controls.Add(rowLabel("向き", Ui.S(36)));
+                foreach (var (up, text) in new[] { (true, "山"), (false, "谷") })
+                {
+                    var b = new FlatButton(text, null, 36, 56, 10, 14) { Name = up ? "up" : "down" };
+                    b.Margin = new Padding(0, 0, Ui.S(6), 0);
+                    bool u = up;
+                    b.Pressed += () => BeginInvoke(new Action(() => ed.SetBend(null, u)));
+                    dirRow.Controls.Add(b);
+                }
+                add(dirRow);
+                add(Ui.Para("曲げ線は抜きません。位置は「寸法」で、曲げ線と外形の辺を選んで決めます。", 13, Ui.NOTE, 300));
+                var del = new FlatButton("曲げ線を消す", Ui.DANGER);
+                del.Pressed += () => BeginInvoke(new Action(() => ed.DeleteSelected()));
+                add(del);
+                t.Controls[t.Controls.Count - 1].Margin = Padding.Empty;
+                props.Controls.Add(t);
+                props.Padding = Ui.P(12);
+                props.ResumeLayout();
+            }
+            var a = ed.P(l.A); var bb = ed.P(l.B);
+            var titleL = props.Controls.Find("title", true).FirstOrDefault();
+            if (titleL != null) titleL.Text = "曲げ線 L" + l.Id + "（" + (l.Dir == "h" ? "水平" : "垂直") + "・長さ " + Editor.Fmt(Editor.Round(Math.Abs(bb.X - a.X) + Math.Abs(bb.Y - a.Y))) + "）";
+            if (props.Controls.Find("angle", true).FirstOrDefault() is TextBox ab && !ab.Focused) { ab.Text = Js.Num(l.Bend.Angle); ab.Modified = false; }
+            if (props.Controls.Find("up", true).FirstOrDefault() is FlatButton bu) bu.Active = l.Bend.Up;
+            if (props.Controls.Find("down", true).FirstOrDefault() is FlatButton bd) bd.Active = !l.Bend.Up;
+            PlaceProps();
+            props.BringToFront();
+        }
+
         void UpdateProps()
         {
+            if (ed.Mode == "bend") { UpdateBendProps(); return; }
             var opt = ed.Mode == "dim" ? ed.GetDimOptions() : null;
             props.Visible = opt != null;
             if (opt == null) { propsSig = ""; return; }
@@ -601,9 +685,12 @@ namespace SetPressCam
             string name = doc.Name != "" ? doc.Name : "名前なし";
             Text = name + (ed.Dirty ? " *" : "") + " - " + APP_NAME;
             status.Name_ = name + (ed.Dirty ? " *" : "");
-            int fixedLines = doc.Lines.Count(l => ed.Info.FixedLine(l));
+            var plain = doc.Lines.Where(l => l.Bend == null).ToList();
+            int bends = doc.Lines.Count - plain.Count;
+            int fixedLines = plain.Count(l => ed.Info.FixedLine(l));
             int nCircles = doc.Circles?.Count ?? 0;
-            status.Count = "線 " + doc.Lines.Count + " 本（確定 " + fixedLines + "）" + (nCircles > 0 ? "・丸 " + nCircles + " 個" : "") + "・寸法 " + doc.Dims.Count;
+            status.Count = "線 " + plain.Count + " 本（確定 " + fixedLines + "）" + (nCircles > 0 ? "・丸 " + nCircles + " 個" : "") +
+                (bends > 0 ? "・曲げ " + bends + " 本" : "") + "・寸法 " + doc.Dims.Count;
             status.Prog = doc.Program == null ? "プログラム番号なし" : Model.ProgramText(doc.Program);
             var tools = doc.Tools.Select((t, i) => t.Shape == "none" ? null : "T" + (i + 1) + " " + Model.ToolText(t)).Where(x => x != null).ToList();
             status.Tools = tools.Count > 0 ? string.Join("　", tools) : "金型なし";
@@ -622,7 +709,7 @@ namespace SetPressCam
             foreach (var kv in modeButtons) kv.Value.Active = kv.Key == m;
             layoutPanel.Visible = m == "layout";
             if (m != "layout") ed.LayoutHit = null;
-            canvas.Cursor = m == "draw" ? Cursors.Cross : Cursors.Default;
+            canvas.Cursor = m == "draw" || m == "bend" ? Cursors.Cross : Cursors.Default;
             UpdateUi();
             canvas.Invalidate();
         }
@@ -881,8 +968,9 @@ namespace SetPressCam
                 case Keys.Control | Keys.S: SaveDrawing(); return true;
                 case Keys.Control | Keys.D1: SetMode("draw"); return true;
                 case Keys.Control | Keys.D2: SetMode("move"); return true;
-                case Keys.Control | Keys.D3: SetMode("dim"); return true;
-                case Keys.Control | Keys.D4: SetMode("layout"); return true;
+                case Keys.Control | Keys.D3: SetMode("bend"); return true;
+                case Keys.Control | Keys.D4: SetMode("dim"); return true;
+                case Keys.Control | Keys.D5: SetMode("layout"); return true;
             }
             if (!inText)
             {

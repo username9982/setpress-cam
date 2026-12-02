@@ -66,7 +66,7 @@ namespace SetPressCam
         {
             public static readonly Color Fixed = Ui.Hex("#1d2b38"), Free = Ui.Hex("#2f80d1"), Selected = Ui.Hex("#e8890c"),
                 Dim = Ui.Hex("#7a4fb3"), Origin = Ui.Hex("#c0392b"), Fill = Color.FromArgb(46, 47, 128, 209),
-                Layout = Ui.Hex("#1f8a4c"), Missing = Ui.Hex("#b3261e");
+                Layout = Ui.Hex("#1f8a4c"), Missing = Ui.Hex("#b3261e"), Bend = Ui.Hex("#0f7f86");
         }
 
         public DrawCanvas(Editor editor)
@@ -180,6 +180,7 @@ namespace SetPressCam
             foreach (var p in doc.Points) DrawPoint(g, p);
             for (int k = 0; k < ed.Info.Outers.Count; k++) DrawOrigin(g, ed.WorkOrigin(k), k);
             if (drag != null && drag.Kind == "stroke") DrawStroke(g);
+            if (drag != null && drag.Kind == "bend") DrawBendStroke(g);
             if (drag != null && drag.Kind == "box") DrawBox(g);
         }
 
@@ -222,12 +223,44 @@ namespace SetPressCam
 
         void DrawLine(Graphics g, Line l)
         {
+            if (l.Bend != null) { DrawBend(g, l); return; }
             var a = ed.P(l.A); var b = ed.P(l.B);
             bool s = ed.IsSel("line", l.Id);
             var col = s ? COLOR.Selected : ed.Info.FixedLine(l) ? COLOR.Fixed : COLOR.Free;
             using (var p = new Pen(col, s ? 4f : 2.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
                 g.DrawLine(p, ToScreen(a.X, a.Y), ToScreen(b.X, b.Y));
         }
+
+        // 曲げ線: 一点鎖線と、線の中ほどに「山 90°」「谷 90°」（水平の線は上、垂直の線は右に書く）
+        void DrawBend(Graphics g, Line l)
+        {
+            var a = ToScreen(ed.P(l.A).X, ed.P(l.A).Y); var b = ToScreen(ed.P(l.B).X, ed.P(l.B).Y);
+            bool s = ed.IsSel("line", l.Id);
+            var col = s ? COLOR.Selected : COLOR.Bend;
+            float w = s ? 3.5f : 2f;
+            using (var p = new Pen(col, w) { DashPattern = new[] { 14 / w, 4 / w, 3 / w, 4 / w } }) g.DrawLine(p, a, b);
+            string t = Editor.BendText(l);
+            var sz = g.MeasureString(t, F13B, PointF.Empty, TYPO);
+            float mx = (a.X + b.X) / 2, my = (a.Y + b.Y) / 2;
+            using (var br = new SolidBrush(col))
+            {
+                if (l.Dir == "h") g.DrawString(t, F13B, br, mx - sz.Width / 2, my - 4 - sz.Height, TYPO);
+                else g.DrawString(t, F13B, br, mx + 6, my - sz.Height / 2, TYPO);
+            }
+        }
+
+        // なぞっている途中の曲げ線（点線）
+        void DrawBendStroke(Graphics g)
+        {
+            var r = ed.BendResult(drag.Raw, SnapStep());
+            if (r == null || Geo.Hypot(drag.Cur.X - drag.Start.X, drag.Cur.Y - drag.Start.Y) < BEND_MIN_PX) return;
+            var a = ToScreen(r.A.X, r.A.Y); var b = ToScreen(r.B.X, r.B.Y);
+            using (var p = new Pen(COLOR.Bend, 2.5f) { DashPattern = new[] { 7 / 2.5f, 5 / 2.5f } }) g.DrawLine(p, a, b);
+            string t = Js.Num(Js.R3(Math.Abs(r.B.X - r.A.X) + Math.Abs(r.B.Y - r.A.Y)));
+            var sz = g.MeasureString(t, F12, PointF.Empty, TYPO);
+            using (var br = new SolidBrush(COLOR.Bend)) g.DrawString(t, F12, br, (a.X + b.X) / 2 + 10 - sz.Width / 2, (a.Y + b.Y) / 2 - 8 - sz.Height + 2, TYPO);
+        }
+        const double BEND_MIN_PX = 8;  // これより短くなぞったときはクリック（曲げ線を選ぶ）
 
         // 丸（丸穴）: 円と、右上に直径 φ。中心の点を選ぶと丸ごと選んだことになる
         void DrawCircle(Graphics g, Circle c)
@@ -509,7 +542,7 @@ namespace SetPressCam
                 if (k == null || lay.Hits.Count == 0) continue;
                 var f = ed.F23Of(lay);
                 if (f.Nx * f.Ny <= 1) continue;
-                var ls = doc.Lines.Where(l => ed.Owner(l.A) == k && ed.Owner(l.B) == k).ToList();
+                var ls = doc.Lines.Where(l => l.Bend == null && ed.Owner(l.A) == k && ed.Owner(l.B) == k).ToList();
                 for (int j = 0; j < f.Ny; j++)
                     for (int i = 0; i < f.Nx; i++)
                     {
@@ -706,6 +739,7 @@ namespace SetPressCam
             var w = ToWorld(Mx(e), My(e));
             Capture = true;
             if (ed.Mode == "draw") drag = new Drag { Kind = "stroke", Raw = new List<V> { w } };
+            else if (ed.Mode == "bend") drag = new Drag { Kind = "bend", Raw = new List<V> { w }, Start = Mp(e), Cur = Mp(e), Hit = ed.BendAt(w.X, w.Y, Scale) };
             else drag = new Drag { Kind = "press", Hit = HitTest(Mx(e), My(e)), Start = Mp(e), World = w };
         }
 
@@ -738,6 +772,13 @@ namespace SetPressCam
             if (drag.Kind == "stroke")
             {
                 drag.Raw.Add(w);
+                Invalidate();
+                return;
+            }
+            if (drag.Kind == "bend")
+            {
+                drag.Raw.Add(w);
+                drag.Cur = Mp(e);
                 Invalidate();
                 return;
             }
@@ -841,6 +882,17 @@ namespace SetPressCam
             {
                 ed.CommitStroke(d.Raw, Scale, SnapStep());
                 Invalidate();
+            }
+            else if (d.Kind == "bend")
+            {
+                // 短ければクリック: 曲げ線を選ぶ（何もない所なら外す）。長ければ曲げ線を引く
+                if (Geo.Hypot(d.Cur.X - d.Start.X, d.Cur.Y - d.Start.Y) < BEND_MIN_PX)
+                {
+                    ed.Sel = d.Hit != null && !ed.IsSel("line", d.Hit.Id) ? new List<Sel> { d.Hit } : new List<Sel>();
+                    SelectionChanged?.Invoke();
+                    Invalidate();
+                }
+                else if (!ed.CommitBend(d.Raw, SnapStep())) Invalidate();
             }
             else if (d.Kind == "press")
             {

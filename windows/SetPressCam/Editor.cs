@@ -299,7 +299,8 @@ namespace SetPressCam
             var dirs = new List<string>();
             for (int i = 1; i < verts.Count; i++) dirs.Add(Math.Abs(verts[i].Y - verts[i - 1].Y) < Geo.EPS ? "h" : "v");
             int n = verts.Count;
-            var centers = new HashSet<int>(Circles.Select(c => c.C));
+            var centers = new HashSet<int>(Circles.Select(c => c.C));  // 丸の中心と曲げ線の端にはつながない
+            foreach (var l in Doc.Lines) if (l.Bend != null) { centers.Add(l.A); centers.Add(l.B); }
             var ps = NearestPoint(raw[0].X, raw[0].Y, SNAP_PX, scale, centers);
             if (ps != null)
             {
@@ -378,6 +379,122 @@ namespace SetPressCam
             }
             if (added == 0) { PopUndo(); return false; }
             Sel = new List<Sel>();
+            Changed();
+            return true;
+        }
+
+        // ---- 曲げ線 ----
+        // 「曲げ」でなぞると、なぞった向き（水平か垂直）の曲げ線を 1 本引く。位置はなぞり始めをグリッドに合わせる。
+        // ワークの中でなぞれば、ワークの外形の端から端まで延ばす（外形の線とはつながない。位置は「寸法」で決める）。
+        public Bend LastBend = new Bend { Angle = 90, Up = true };  // 次に引く曲げ線の角度と向き（最後に決めたもの）
+
+        public class BendRes { public string Dir; public V A, B; }
+
+        public BendRes BendResult(List<V> raw, double step)
+        {
+            if (raw.Count < 2) return null;
+            var s = raw[0]; var e = raw[raw.Count - 1];
+            string dir = Math.Abs(e.X - s.X) >= Math.Abs(e.Y - s.Y) ? "h" : "v";
+            Func<V, double> U = q => dir == "h" ? q.X : q.Y, C = q => dir == "h" ? q.Y : q.X;
+            string u = dir == "h" ? "x" : "y", c = dir == "h" ? "y" : "x";
+            double at = SnapAxis(C(s), c, step);
+            double lo = SnapAxis(Math.Min(U(s), U(e)), u, step), hi = SnapAxis(Math.Max(U(s), U(e)), u, step);
+            double mid = (Math.Min(U(s), U(e)) + Math.Max(U(s), U(e))) / 2;
+            int? k = dir == "h" ? Info.OuterAt(mid, at) : Info.OuterAt(at, mid);
+            if (k != null)
+            {
+                var span = BendSpan(Info.Shapes[Info.Outers[k.Value].Shape], dir, at, mid);
+                if (span != null) { lo = span[0]; hi = span[1]; }
+            }
+            if (hi - lo < Geo.EPS) return null;
+            return dir == "h" ? new BendRes { Dir = dir, A = new V(lo, at), B = new V(hi, at) } : new BendRes { Dir = dir, A = new V(at, hi), B = new V(at, lo) };
+        }
+
+        /// <summary>外形 shape の中で、水平（"h"、y = at）か垂直（"v"、x = at）の線が通る区間のうち、mid を含むもの [lo, hi]</summary>
+        static double[] BendSpan(Shape shape, string dir, double at, double mid)
+        {
+            Func<V, double> U = q => dir == "h" ? q.X : q.Y, C = q => dir == "h" ? q.Y : q.X;
+            if (shape.Circle != null)
+            {
+                var cc = shape.Circle;
+                double cu = dir == "h" ? cc.X : cc.Y, dd = at - (dir == "h" ? cc.Y : cc.X);
+                if (Math.Abs(dd) >= cc.R) return null;
+                // 0.001 mm に丸めるときは内側へ寄せる（端が丸の外に出て、どのワークにも入らなくならないように）
+                double hw = Math.Sqrt(cc.R * cc.R - dd * dd);
+                return new[] { Math.Ceiling((cu - hw) * 1000 - 1e-6) / 1000, Math.Floor((cu + hw) * 1000 + 1e-6) / 1000 };
+            }
+            var xs = new List<double>();
+            var poly = shape.Poly;
+            for (int i = 0; i < poly.Count; i++)
+            {
+                var p = poly[i]; var q = poly[(i + 1) % poly.Count];
+                if ((C(p) > at) != (C(q) > at)) xs.Add(U(p) + (at - C(p)) * (U(q) - U(p)) / (C(q) - C(p)));
+            }
+            xs.Sort();
+            for (int i = 0; i + 1 < xs.Count; i += 2)
+                if (xs[i] <= mid + Geo.EPS && mid <= xs[i + 1] + Geo.EPS) return new[] { Round(xs[i]), Round(xs[i + 1]) };
+            return null;
+        }
+
+        public bool CommitBend(List<V> raw, double step)
+        {
+            var r = BendResult(raw, step);
+            if (r == null) return false;
+            Snapshot();
+            int a = NewId(), b = NewId();
+            Doc.Points.Add(new Point { Id = a, X = r.A.X, Y = r.A.Y });
+            Doc.Points.Add(new Point { Id = b, X = r.B.X, Y = r.B.Y });
+            int id = NewId();
+            Doc.Lines.Add(new Line { Id = id, A = a, B = b, Dir = r.Dir, Bend = LastBend.Clone() });
+            Sel = new List<Sel> { new Sel("line", id) };  // 引いた曲げ線を選んで、角度・向きを続けて変えられるようにする
+            Changed();
+            return true;
+        }
+
+        /// <summary>位置 (wx, wy)（mm）の近くの曲げ線</summary>
+        public Sel BendAt(double wx, double wy, double scale)
+        {
+            Line best = null; double bd = 12 / scale;
+            foreach (var l in Doc.Lines)
+            {
+                if (l.Bend == null) continue;
+                var a = P(l.A); var b = P(l.B);
+                double x0 = Math.Min(a.X, b.X), x1 = Math.Max(a.X, b.X), y0 = Math.Min(a.Y, b.Y), y1 = Math.Max(a.Y, b.Y);
+                double dx = wx < x0 ? x0 - wx : wx > x1 ? wx - x1 : 0;
+                double dy = wy < y0 ? y0 - wy : wy > y1 ? wy - y1 : 0;
+                double d = Geo.Hypot(dx, dy);
+                if (d <= bd) { best = l; bd = d; }
+            }
+            return best == null ? null : new Sel("line", best.Id);
+        }
+
+        public static string BendText(Line l) { return (l.Bend.Up ? "山" : "谷") + " " + Fmt(l.Bend.Angle) + "°"; }
+
+        /// <summary>「曲げ」で選んだ曲げ線（1 本だけ選んでいるとき）</summary>
+        public Line SelectedBend()
+        {
+            if (Sel.Count != 1 || Sel[0].T != "line") return null;
+            var l = L(Sel[0].Id);
+            return l != null && l.Bend != null ? l : null;
+        }
+
+        /// <summary>選んだ曲げ線の角度・向きを変える（次に引く曲げ線も同じにする）。angle が範囲外なら false</summary>
+        public bool SetBend(double? angle, bool? up)
+        {
+            var l = SelectedBend();
+            if (l == null) return true;
+            var next = l.Bend.Clone();
+            if (angle != null)
+            {
+                double v = Round(angle.Value);
+                if (!(v > 0 && v <= 180)) { FlashMsg("曲げ角度は 0 より大きく 180 以下にしてください"); Refreshed?.Invoke(); return false; }
+                next.Angle = v;
+            }
+            if (up != null) next.Up = up.Value;
+            LastBend = next.Clone();
+            if (next.Angle == l.Bend.Angle && next.Up == l.Bend.Up) { Refreshed?.Invoke(); return true; }
+            Snapshot();
+            l.Bend = next;
             Changed();
             return true;
         }
@@ -679,7 +796,7 @@ namespace SetPressCam
             if (s.T == "line" && L(s.Id) != null)
             {
                 var l = L(s.Id); var a = P(l.A); var b = P(l.B);
-                return "長さ " + Fmt(Round(Math.Abs(b.X - a.X) + Math.Abs(b.Y - a.Y)));
+                return (l.Bend != null ? "曲げ " + BendText(l) + "  " : "") + "長さ " + Fmt(Round(Math.Abs(b.X - a.X) + Math.Abs(b.Y - a.Y)));
             }
             return "";
         }

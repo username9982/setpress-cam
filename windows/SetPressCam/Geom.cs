@@ -221,13 +221,14 @@ namespace SetPressCam
                     own[id] = s.Outer.Value;
                 }
             }
-            // 線でつながった点は、同じ外形に入れる
+            // 線でつながった点は、同じ外形に入れる（曲げ線は除く。曲げ線の端は、下の OuterAt で入れる）
             var queue = new Queue<int>(order);
             while (queue.Count > 0)
             {
                 int id = queue.Dequeue();
                 foreach (var l in doc.Lines)
                 {
+                    if (l.Bend != null) continue;
                     int? other = l.A == id ? l.B : l.B == id ? l.A : (int?)null;
                     if (other == null || own.ContainsKey(other.Value)) continue;
                     own[other.Value] = own[id];
@@ -425,7 +426,7 @@ namespace SetPressCam
         // ---- 閉じた図形 ----
         public static List<Shape> ClosedShapes(Doc doc)
         {
-            var lines = doc.Lines.ToList();
+            var lines = doc.Lines.Where(l => l.Bend == null).ToList();  // 曲げ線は図形の線にしない
             Func<Dictionary<int, int>> degree = () =>
             {
                 var dg = new Dictionary<int, int>();

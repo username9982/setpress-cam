@@ -37,6 +37,16 @@ class Doc:
     def rect(self, x0, y0, x1, y1):
         self.poly([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
 
+    def bend(self, a, b, angle=90, up=True):
+        """曲げ線（a から b、水平か垂直）。抜かないので、割付・コードは変わらない"""
+        ids = []
+        for x, y in (a, b):
+            i = self.nid()
+            self.d['points'].append({'id': i, 'x': x, 'y': y})
+            ids.append(i)
+        self.d['lines'].append({'id': self.nid(), 'a': ids[0], 'b': ids[1], 'dir': 'h' if a[1] == b[1] else 'v',
+                                'bend': {'angle': angle, 'up': up}})
+
     def circle(self, x, y, dia):
         """丸（中心 (x, y)、直径 dia）。中心は点として持つ"""
         c = self.nid()
@@ -149,6 +159,16 @@ def cases():
     d = Doc('x-min', [rect_tool(20, 10), {'shape': 'round', 'w': None, 'h': None, 'd': 12, 'note': ''}, NONE])
     d.rect(30, 100, 100, 200)
     d.circle(40, 350, 50)
+    out.append(d)
+    # 16: 曲げ線（抜かない）。穴を横切るもの、丸の外形の中のもの、ワークの外のもの
+    d = Doc('bends', [rect_tool(20, 10), {'shape': 'round', 'w': None, 'h': None, 'd': 12, 'note': ''}, NONE], mj=0.2)
+    d.rect(100, 100, 400, 300)
+    d.rect(200, 180, 240, 220)
+    d.bend((100, 200), (400, 200))
+    d.bend((300, 300), (300, 100), 45, False)
+    d.circle(600, 200, 100)
+    d.bend((551.011, 210), (648.989, 210), 120)
+    d.bend((700, 400), (800, 400))
     out.append(d)
     # 12: 板厚 12（10 mm を超えるので追い抜きできない）
     d = Doc('nibble-thick', [{'shape': 'round', 'w': None, 'h': None, 'd': 12, 'note': ''}, NONE, NONE])

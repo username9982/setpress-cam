@@ -89,11 +89,12 @@ const Geo = (() => {
       if (s.role === 'circle') return;  // 外形にならない丸（丸穴）は、中心が内側にある外形に入れる（下の outerAt）
       for (const id of s.pointIds) owner.set(id, s.outer);
     });
-    // 線でつながった点は、同じ外形に入れる
+    // 線でつながった点は、同じ外形に入れる（曲げ線は除く。曲げ線の端は、下の outerAt で入れる）
     const queue = [...owner.keys()];
     while (queue.length) {
       const id = queue.shift();
       for (const l of doc.lines) {
+        if (l.bend) continue;
         const other = l.a === id ? l.b : l.b === id ? l.a : null;
         if (other == null || owner.has(other)) continue;
         owner.set(other, owner.get(id));
@@ -296,7 +297,7 @@ const Geo = (() => {
   // 先が行き止まりの線（ひげ）は取り除いて考える。1 つの点に 3 本以上の線が集まる所があるまとまりは扱わない。
   // 戻り値: [{lineIds, pointIds, poly:[{x, y}], area}]
   function closedShapes(doc) {
-    let lines = doc.lines.slice();
+    let lines = doc.lines.filter((l) => !l.bend);  // 曲げ線は図形の線にしない
     const degree = () => {
       const deg = new Map();
       for (const l of lines) { deg.set(l.a, (deg.get(l.a) || 0) + 1); deg.set(l.b, (deg.get(l.b) || 0) + 1); }

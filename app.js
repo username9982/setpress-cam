@@ -3,7 +3,7 @@
 // セットプレス CAM — 図形を描いて寸法を決める画面。図形のデータと解き方は geom.js。
 // 座標はすべて mm。内部では板の左下を (0, 0)、Y を上向きに持ち、表示は外形ごとのワーク原点（外形の左上、Y は下へ正）からの値にする。
 
-const APP_VERSION = '0.20.2';
+const APP_VERSION = '0.21.0';
 const STORE_KEY = 'setpress-cam:drawings';   // 保存した図面 { 名前: {savedAt, doc} }
 const CURRENT_KEY = 'setpress-cam:current';  // 作業中の図面（自動保存）
 const UNDO_KEY = 'setpress-cam:undo';  // 作業中の図面の「元に戻す」の履歴（再読み込みしても戻せるように）
@@ -26,7 +26,7 @@ const TOOL_COUNT = 3;  // T1〜T3
 const PROGRAM_MIN = 1, PROGRAM_MAX = 9999;
 
 function emptyTool() { return { shape: 'none', w: null, h: null, d: null, note: '' }; }
-// points: [{id, x, y}]、lines: [{id, a, b, dir:'h'|'v'}]、
+// points: [{id, x, y}]、lines: [{id, a, b, dir:'h'|'v', bend?: {angle, up}}]（bend は曲げ線。抜かない。angle: 曲げ角度 °、up: 山なら true・谷なら false）、
 // dims: [{id, axis:'x'|'y', a, b, value, kind, refs:[{t:'point'|'line', id}]}]（b − a = value）、
 // circles: [{id, c: 中心の点, d: 直径}]（丸穴。中心は points の点なので、寸法・移動は点と同じ。丸が無い図面には持たない）
 function newDoc() {
@@ -236,6 +236,7 @@ const COLOR = {
   origin: '#c0392b',
   preview: '#8a96a3',
   fill: 'rgba(47, 128, 209, 0.18)',  // 閉じた図形の内側
+  bend: '#0f7f86',      // 曲げ線
 };
 let dimHits = [];  // 寸法の数字の位置（タップ用）[{id, x, y, w, h}]
 let originHits = [];  // 外形の原点の名前の位置（タップ用）[{id: 外形の番号, x, y, w, h}]
@@ -295,6 +296,7 @@ function draw() {
   for (const p of doc.points) drawPoint(p);
   info.outers.forEach((fr, k) => drawOrigin(workOrigin(k), k));
   if (drag && drag.kind === 'stroke') drawStroke();
+  if (drag && drag.kind === 'bend') drawBendStroke();
   if (drag && drag.kind === 'box') drawBox();
 }
 
@@ -318,7 +320,7 @@ function drawCopies() {
     if (k == null || !lay.hits.length) continue;
     const f = f23Of(lay);
     if (f.nx * f.ny <= 1) continue;
-    const ls = doc.lines.filter((l) => info.owner.get(l.a) === k && info.owner.get(l.b) === k);
+    const ls = doc.lines.filter((l) => !l.bend && info.owner.get(l.a) === k && info.owner.get(l.b) === k);
     ctx.save();
     ctx.setLineDash([6, 4]);
     for (let j = 0; j < f.ny; j++) for (let i = 0; i < f.nx; i++) {
@@ -399,12 +401,34 @@ function drawFills() {
 }
 
 function drawLine(l) {
+  if (l.bend) { drawBend(l); return; }
   const a = P(l.a), b = P(l.b);
   const [ax, ay] = toScreen(a.x, a.y), [bx, by] = toScreen(b.x, b.y);
   ctx.strokeStyle = isSel('line', l.id) ? COLOR.selected : info.fixedLine(l) ? COLOR.fixed : COLOR.free;
   ctx.lineWidth = isSel('line', l.id) ? 4 : 2.5;
   ctx.lineCap = 'round';
   ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+}
+
+// 曲げ線: 一点鎖線と、線の中ほどに「山 90°」「谷 90°」（水平の線は上、垂直の線は右に書く）
+function bendText(l) { return `${l.bend.up ? '山' : '谷'} ${fmt(l.bend.angle)}°`; }
+function drawBend(l) {
+  const a = P(l.a), b = P(l.b);
+  const [ax, ay] = toScreen(a.x, a.y), [bx, by] = toScreen(b.x, b.y);
+  const s = isSel('line', l.id);
+  ctx.save();
+  ctx.strokeStyle = s ? COLOR.selected : COLOR.bend;
+  ctx.fillStyle = ctx.strokeStyle;
+  ctx.lineWidth = s ? 3.5 : 2;
+  ctx.lineCap = 'butt';
+  ctx.setLineDash([14, 4, 3, 4]);
+  ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.font = 'bold 13px sans-serif';
+  const mx = (ax + bx) / 2, my = (ay + by) / 2;
+  if (l.dir === 'h') { ctx.textAlign = 'center'; ctx.textBaseline = 'bottom'; ctx.fillText(bendText(l), mx, my - 4); }
+  else { ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(bendText(l), mx + 6, my); }
+  ctx.restore();
 }
 
 // 丸（丸穴）: 円と、右上に直径 φ。中心の点を選ぶと丸ごと選んだことになる
@@ -759,7 +783,8 @@ function strokeResult(raw) {
   const dirs = [];
   for (let i = 1; i < verts.length; i++) dirs.push(Math.abs(verts[i].y - verts[i - 1].y) < Geo.EPS ? 'h' : 'v');
   const n = verts.length;
-  const centers = new Set(circles().map((c) => c.c));
+  const centers = new Set(circles().map((c) => c.c));  // 丸の中心と曲げ線の端にはつながない
+  for (const l of doc.lines) if (l.bend) { centers.add(l.a); centers.add(l.b); }
   // 描き始め
   const ps = nearestPoint(raw[0].x, raw[0].y, SNAP_PX, centers);
   if (ps) {
@@ -836,6 +861,90 @@ function commitStroke(raw) {
   return true;
 }
 
+// ---- 曲げ線 ----
+// 「曲げ」でなぞると、なぞった向き（水平か垂直）の曲げ線を 1 本引く。位置はなぞり始めをグリッドに合わせる。
+// ワークの中でなぞれば、ワークの外形の端から端まで延ばす（外形の線とはつながない。位置は「寸法」で決める）。
+let lastBend = { angle: 90, up: true };  // 次に引く曲げ線の角度と向き（最後に決めたもの）
+const BEND_MIN_PX = 8;  // これより短くなぞったときはタップ（曲げ線を選ぶ）
+function bendResult(raw) {
+  if (raw.length < 2) return null;
+  const s = raw[0], e = raw[raw.length - 1];
+  const dir = Math.abs(e.x - s.x) >= Math.abs(e.y - s.y) ? 'h' : 'v';
+  const u = dir === 'h' ? 'x' : 'y', c = dir === 'h' ? 'y' : 'x';
+  const at = snapAxis(s[c], c);
+  let lo = snapAxis(Math.min(s[u], e[u]), u), hi = snapAxis(Math.max(s[u], e[u]), u);
+  const mid = (Math.min(s[u], e[u]) + Math.max(s[u], e[u])) / 2;
+  const k = dir === 'h' ? info.outerAt(mid, at) : info.outerAt(at, mid);
+  if (k != null) {
+    const span = bendSpan(info.shapes[info.outers[k].shape], dir, at, mid);
+    if (span) [lo, hi] = span;
+  }
+  if (hi - lo < Geo.EPS) return null;
+  return dir === 'h' ? { dir, a: { x: lo, y: at }, b: { x: hi, y: at } } : { dir, a: { x: at, y: hi }, b: { x: at, y: lo } };
+}
+// 外形 shape の中で、水平（dir 'h'、y = at）か垂直（'v'、x = at）の線が通る区間のうち、mid を含むもの [lo, hi]
+function bendSpan(shape, dir, at, mid) {
+  const u = dir === 'h' ? 'x' : 'y', c = dir === 'h' ? 'y' : 'x';
+  if (shape.circle) {
+    const cc = shape.circle, dd = at - cc[c];
+    if (Math.abs(dd) >= cc.r) return null;
+    // 0.001 mm に丸めるときは内側へ寄せる（端が丸の外に出て、どのワークにも入らなくならないように）
+    const hw = Math.sqrt(cc.r * cc.r - dd * dd);
+    return [Math.ceil((cc[u] - hw) * 1000 - 1e-6) / 1000, Math.floor((cc[u] + hw) * 1000 + 1e-6) / 1000];
+  }
+  const xs = [];
+  const poly = shape.poly;
+  poly.forEach((p, i) => {
+    const q = poly[(i + 1) % poly.length];
+    if ((p[c] > at) !== (q[c] > at)) xs.push(p[u] + (at - p[c]) * (q[u] - p[u]) / (q[c] - p[c]));
+  });
+  xs.sort((m, n) => m - n);
+  for (let i = 0; i + 1 < xs.length; i += 2) if (xs[i] <= mid + Geo.EPS && mid <= xs[i + 1] + Geo.EPS) return [round(xs[i]), round(xs[i + 1])];
+  return null;
+}
+function commitBend(raw) {
+  const r = bendResult(raw);
+  if (!r) return false;
+  snapshot();
+  const a = newId(), b = newId();
+  doc.points.push({ id: a, x: r.a.x, y: r.a.y }, { id: b, x: r.b.x, y: r.b.y });
+  const id = newId();
+  doc.lines.push({ id, a, b, dir: r.dir, bend: { ...lastBend } });
+  sel = [{ t: 'line', id }];  // 引いた曲げ線を選んで、角度・向きを続けて変えられるようにする
+  changed();
+  return true;
+}
+// 画面の位置 (sx, sy) の近くの曲げ線
+function bendAt(sx, sy) {
+  const [wx, wy] = toWorld(sx, sy);
+  let best = null, bd = 12 / view.scale;
+  for (const l of doc.lines) {
+    if (!l.bend) continue;
+    const a = P(l.a), b = P(l.b);
+    const dx = wx < Math.min(a.x, b.x) ? Math.min(a.x, b.x) - wx : wx > Math.max(a.x, b.x) ? wx - Math.max(a.x, b.x) : 0;
+    const dy = wy < Math.min(a.y, b.y) ? Math.min(a.y, b.y) - wy : wy > Math.max(a.y, b.y) ? wy - Math.max(a.y, b.y) : 0;
+    const d = Math.hypot(dx, dy);
+    if (d <= bd) { best = l; bd = d; }
+  }
+  return best ? { t: 'line', id: best.id } : null;
+}
+// なぞっている途中の曲げ線（点線）
+function drawBendStroke() {
+  const r = bendResult(drag.raw);
+  if (!r || Math.hypot(drag.start[0] - drag.cur[0], drag.start[1] - drag.cur[1]) < BEND_MIN_PX) return;
+  const [ax, ay] = toScreen(r.a.x, r.a.y), [bx, by] = toScreen(r.b.x, r.b.y);
+  ctx.save();
+  ctx.strokeStyle = COLOR.bend;
+  ctx.lineWidth = 2.5;
+  ctx.setLineDash([7, 5]);
+  ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+  ctx.font = '12px sans-serif';
+  ctx.fillStyle = COLOR.bend;
+  ctx.textAlign = 'center';
+  ctx.fillText(`${round(Math.abs(r.b.x - r.a.x) + Math.abs(r.b.y - r.a.y))}`, (ax + bx) / 2 + 10, (ay + by) / 2 - 8);
+  ctx.restore();
+}
+
 // ---- 当たり判定 ----
 function hitTest(sx, sy) {
   const [wx, wy] = toWorld(sx, sy);
@@ -905,6 +1014,8 @@ canvas.addEventListener('pointerdown', (e) => {
 
   if (mode === 'draw') {
     drag = { kind: 'stroke', raw: [{ x: wx, y: wy }] };
+  } else if (mode === 'bend') {
+    drag = { kind: 'bend', raw: [{ x: wx, y: wy }], start: [sx, sy], cur: [sx, sy], hit: bendAt(sx, sy) };
   } else {
     drag = { kind: 'press', hit: hitTest(sx, sy), start: [sx, sy], world: [wx, wy] };
   }
@@ -937,6 +1048,10 @@ canvas.addEventListener('pointermove', (e) => {
     draw();
   } else if (drag.kind === 'stroke') {
     drag.raw.push({ x: wx, y: wy });
+    draw();
+  } else if (drag.kind === 'bend') {
+    drag.raw.push({ x: wx, y: wy });
+    drag.cur = pos;
     draw();
   } else if (drag.kind === 'box') {
     drag.cur = pos;
@@ -1028,6 +1143,14 @@ function endPointer(e) {
   if (d.kind === 'stroke') {
     if (e.type !== 'pointercancel') commitStroke(d.raw);
     draw();
+  } else if (d.kind === 'bend') {
+    // 短ければタップ: 曲げ線を選ぶ（何もない所なら外す）。長ければ曲げ線を引く
+    if (e.type === 'pointercancel') { draw(); return; }
+    if (Math.hypot(d.cur[0] - d.start[0], d.cur[1] - d.start[1]) < BEND_MIN_PX) {
+      sel = d.hit && !isSel('line', d.hit.id) ? [d.hit] : [];
+      updateUi();
+      draw();
+    } else if (!commitBend(d.raw)) draw();
   } else if (d.kind === 'press') {
     if (mode === 'dim') tapSelect(d.hit);
     else if (mode === 'move') tapSelectMany(d.hit);
@@ -1105,7 +1228,7 @@ document.addEventListener('gesturestart', (e) => e.preventDefault());
 document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
 
 // ---- 画面の部品 ----
-// 作図: なぞって線を描く。寸法: 要素をタップして寸法を入れる。移動: 線・点を選んでつかみ、まとめて動かす。
+// 作図: なぞって線を描く。寸法: 要素をタップして寸法を入れる。移動: 線・点を選んでつかみ、まとめて動かす。曲げ: なぞって曲げ線を引く。
 // 寸法は 2 つまで選んで寸法を入れ、移動はいくつでも選んでまとめて動かす。
 function setMode(m) {
   mode = m;
@@ -1220,6 +1343,7 @@ function dimOptions() {
 // 欄を作り直す（選んだものが変わったとき・図形が変わったとき）
 let propsSig = '';
 function updateProps() {
+  if (mode === 'bend') { updateBendProps(); return; }
   const opt = mode === 'dim' ? dimOptions() : null;  // 寸法の欄は「寸法」のときだけ
   const box = $('props');
   box.hidden = !opt;
@@ -1287,6 +1411,87 @@ function updateProps() {
     const badge = input.parentElement.querySelector('.badge');
     badge.textContent = existing ? '寸法' : '';
   });
+}
+
+// 「曲げ」で曲げ線を 1 本選んだときの欄: 角度と向き（山・谷）
+function selectedBend() {
+  if (sel.length !== 1 || sel[0].t !== 'line') return null;
+  const l = L(sel[0].id);
+  return l && l.bend ? l : null;
+}
+function updateBendProps() {
+  const box = $('props');
+  const l = selectedBend();
+  box.hidden = !l;
+  if (!l) { propsSig = ''; return; }
+  const sig = 'bend:' + l.id;
+  if (sig !== propsSig) {
+    propsSig = sig;
+    box.textContent = '';
+    const title = document.createElement('div');
+    title.className = 'props-title';
+    box.append(title);
+    const lab = document.createElement('label');
+    lab.className = 'props-row';
+    lab.innerHTML = '<span class="pl">曲げ角度</span><input type="number" inputmode="decimal" step="any" min="0" max="180"><span class="unit">°</span><button type="button" class="ok">決定</button>';
+    const input = lab.querySelector('input');
+    let done = false;
+    const go = () => { if (done) return; done = true; setBend({ angle: parseFloat(input.value) }); };
+    input.addEventListener('focus', () => { done = false; });
+    input.addEventListener('input', () => { done = false; });
+    input.addEventListener('change', go);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); input.blur(); } });
+    const ok = lab.querySelector('.ok');
+    ok.addEventListener('pointerdown', (e) => e.preventDefault());
+    ok.addEventListener('click', (e) => { e.preventDefault(); done = false; go(); });
+    box.append(lab);
+    const dirRow = document.createElement('div');
+    dirRow.className = 'bend-dir';
+    dirRow.innerHTML = '<span class="pl">向き</span>';
+    for (const [up, text] of [[true, '山'], [false, '谷']]) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = text;
+      b.dataset.up = up ? '1' : '0';
+      b.addEventListener('click', () => setBend({ up }));
+      dirRow.append(b);
+    }
+    box.append(dirRow);
+    const note = document.createElement('div');
+    note.className = 'props-note';
+    note.textContent = '曲げ線は抜きません。位置は「寸法」で、曲げ線と外形の辺を選んで決めます。';
+    box.append(note);
+    const btns = document.createElement('div');
+    btns.className = 'props-buttons';
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.textContent = '曲げ線を消す';
+    del.addEventListener('click', deleteSelected);
+    btns.append(del);
+    box.append(btns);
+  }
+  const a = P(l.a), b = P(l.b);
+  box.querySelector('.props-title').textContent =
+    `曲げ線 ${lName(l.id)}（${dirName(l)}・長さ ${fmt(round(Math.abs(b.x - a.x) + Math.abs(b.y - a.y)))}）`;
+  const input = box.querySelector('input');
+  if (document.activeElement !== input) input.value = l.bend.angle;
+  box.querySelectorAll('.bend-dir button').forEach((q) => q.classList.toggle('active', (q.dataset.up === '1') === l.bend.up));
+}
+// 選んだ曲げ線の角度・向きを変える（次に引く曲げ線も同じにする）
+function setBend(ch) {
+  const l = selectedBend();
+  if (!l) return;
+  if (ch.angle !== undefined) {
+    const v = round(ch.angle);
+    if (!(v > 0 && v <= 180)) { flash('曲げ角度は 0 より大きく 180 以下にしてください'); propsSig = ''; updateUi(); return; }
+    ch = { angle: v };
+  }
+  const next = { ...l.bend, ...ch };
+  lastBend = { ...next };
+  if (next.angle === l.bend.angle && next.up === l.bend.up) { updateUi(); return; }
+  snapshot();
+  l.bend = next;
+  changed();
 }
 
 // 欄の値を寸法にする（すでにあれば値を変える）
@@ -1380,8 +1585,9 @@ function updateUi() {
   $('sheet-h').value = doc.sheet.h;
   if (document.activeElement !== $('sheet-t')) $('sheet-t').value = doc.sheet.t ?? '';
   $('st-name').textContent = (doc.name || '名前なし') + (dirty ? ' *' : '');
-  const fixedLines = doc.lines.filter((l) => info.fixedLine(l)).length;
-  $('st-count').textContent = `線 ${doc.lines.length} 本（確定 ${fixedLines}）${circles().length ? `・丸 ${circles().length} 個` : ''}・寸法 ${doc.dims.length}`;
+  const plain = doc.lines.filter((l) => !l.bend), bends = doc.lines.length - plain.length;
+  const fixedLines = plain.filter((l) => info.fixedLine(l)).length;
+  $('st-count').textContent = `線 ${plain.length} 本（確定 ${fixedLines}）${circles().length ? `・丸 ${circles().length} 個` : ''}${bends ? `・曲げ ${bends} 本` : ''}・寸法 ${doc.dims.length}`;
   $('st-prog').textContent = doc.program == null ? 'プログラム番号なし' : programText(doc.program);
   $('st-tools').textContent = doc.tools.map((t, i) => (t.shape === 'none' ? null : `T${i + 1} ${toolText(t)}`))
     .filter(Boolean).join('　') || '金型なし';
@@ -1403,7 +1609,7 @@ function updateSelInfo() {
       text = `${c ? `丸 φ${fmt(c.d)}  中心 ` : '位置  '}X ${fmt(r.x)}  Y ${fmt(r.y)}`;
     } else if (s.t === 'line' && L(s.id)) {
       const l = L(s.id), a = P(l.a), b = P(l.b);
-      text = `長さ ${fmt(round(Math.abs(b.x - a.x) + Math.abs(b.y - a.y)))}`;
+      text = `${l.bend ? `曲げ ${bendText(l)}  ` : ''}長さ ${fmt(round(Math.abs(b.x - a.x) + Math.abs(b.y - a.y)))}`;
     }
   }
   el.textContent = text;
@@ -2723,6 +2929,12 @@ function confirmBox(text, okLabel = 'OK') {
   });
 }
 
+// 曲げ線の情報（角度は 0 より大きく 180 以下。おかしければ 90°）
+function bendOf(b) {
+  if (!b || typeof b !== 'object') return {};
+  const a = round(Number(b.angle));
+  return { bend: { angle: a > 0 && a <= 180 ? a : 90, up: b.up !== false } };
+}
 // 保存データを読み込む。v0.4 までの四角穴（rects）はテスト用だったので読み込まない。
 function loadDoc(d) {
   if (!d || !d.sheet) throw new Error('図面の形式が違います');
@@ -2733,7 +2945,7 @@ function loadDoc(d) {
     .filter((p) => Number.isInteger(p.id) && Number.isFinite(p.x) && Number.isFinite(p.y));
   const ids = new Set(points.map((p) => p.id));
   const lines = (Array.isArray(d.lines) ? d.lines : [])
-    .map((l) => ({ id: Number(l.id), a: Number(l.a), b: Number(l.b), dir: l.dir === 'v' ? 'v' : 'h' }))
+    .map((l) => ({ id: Number(l.id), a: Number(l.a), b: Number(l.b), dir: l.dir === 'v' ? 'v' : 'h', ...bendOf(l.bend) }))
     .filter((l) => ids.has(l.a) && ids.has(l.b) && l.a !== l.b);
   const lineIds = new Set(lines.map((l) => l.id));
   const refOk = (r) => r && (r.t === 'point' ? ids.has(r.id) : r.t === 'line' && lineIds.has(r.id));

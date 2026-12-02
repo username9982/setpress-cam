@@ -23,7 +23,7 @@
   [hidden] { display: none !important; }
   #stage { position: relative; flex: 1; min-width: 0; min-height: 0; }
 </style>
-<link rel="stylesheet" href="style.css?v=0.20.2">
+<link rel="stylesheet" href="style.css?v=0.21.0">
 <!-- ?v= は tools/bump_version.py で書き換える。古い style.css・app.js と組み合わさらないようにするため -->
 </head>
 <body>
@@ -31,6 +31,7 @@
   <div class="group">
     <button id="btn-draw" class="mode active" data-mode="draw">作図</button>
     <button id="btn-move" class="mode" data-mode="move">移動</button>
+    <button id="btn-bend" class="mode" data-mode="bend">曲げ</button>
     <button id="btn-dim" class="mode" data-mode="dim">寸法</button>
     <button id="btn-layout" class="mode" data-mode="layout">割付</button>
   </div>
@@ -166,7 +167,7 @@
   </form>
 </dialog>
 
-<script src="geom.js?v=0.20.2"></script>
-<script src="app.js?v=0.20.2"></script>
+<script src="geom.js?v=0.21.0"></script>
+<script src="app.js?v=0.21.0"></script>
 </body>
 </html>

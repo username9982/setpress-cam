@@ -214,6 +214,10 @@ input[type=number], input[type=text], select {
 .props-buttons:empty { display: none; }
 .props-buttons button { background: #b5473c; }
 .props-note { font-size: 13px; color: #667; }
+/* 曲げ線の向き（山・谷）を選ぶボタン */
+#props .bend-dir { display: flex; align-items: center; gap: 6px; }
+#props .bend-dir .pl { min-width: 8em; }
+#props .bend-dir button { min-height: 36px; min-width: 56px; padding: 0 10px; font-size: 14px; }
 
 #status {
   display: flex;

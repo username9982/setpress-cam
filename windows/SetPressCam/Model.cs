@@ -42,6 +42,16 @@ namespace SetPressCam
         public int A { get; set; }
         public int B { get; set; }
         public string Dir { get; set; }
+        /// <summary>曲げ線（抜かない）。ふつうの線は null（JSON に書かない）。</summary>
+        public Bend Bend { get; set; }
+    }
+
+    /// <summary>曲げ線の角度（°）と向き（山なら true、谷なら false）。</summary>
+    public class Bend
+    {
+        public double Angle { get; set; }
+        public bool Up { get; set; }
+        public Bend Clone() { return new Bend { Angle = Angle, Up = Up }; }
     }
 
     /// <summary>丸（丸穴）。中心は points の点なので、寸法・移動は点と同じ。</summary>
@@ -255,6 +265,15 @@ namespace SetPressCam
             }).ToList();
         }
 
+        /// <summary>曲げ線の情報（app.js の bendOf。角度は 0 より大きく 180 以下。おかしければ 90°）</summary>
+        static Bend BendOf(JsonNode n)
+        {
+            if (!(n is JsonObject b)) return null;
+            double a = Js.R3(Num(b["angle"]));
+            bool up = !(b["up"] is JsonValue v && v.TryGetValue(out bool f) && !f);
+            return new Bend { Angle = a > 0 && a <= 180 ? a : 90, Up = up };
+        }
+
         /// <summary>保存データを読み込む（app.js の loadDoc）。形が違えば例外。</summary>
         public static Doc LoadDoc(JsonNode node)
         {
@@ -267,9 +286,9 @@ namespace SetPressCam
                 .Select(p => new Point { Id = (int)p.id, X = p.x, Y = p.y }).ToList();
             var ids = new HashSet<int>(points.Select(p => p.Id));
             var lines = Arr(d["lines"]).OfType<JsonObject>()
-                .Select(l => new { id = Num(l["id"]), a = Num(l["a"]), b = Num(l["b"]), dir = Str(l["dir"]) == "v" ? "v" : "h" })
+                .Select(l => new { id = Num(l["id"]), a = Num(l["a"]), b = Num(l["b"]), dir = Str(l["dir"]) == "v" ? "v" : "h", bend = BendOf(l["bend"]) })
                 .Where(l => IsInt(l.a) && IsInt(l.b) && ids.Contains((int)l.a) && ids.Contains((int)l.b) && l.a != l.b && IsInt(l.id))
-                .Select(l => new Line { Id = (int)l.id, A = (int)l.a, B = (int)l.b, Dir = l.dir }).ToList();
+                .Select(l => new Line { Id = (int)l.id, A = (int)l.a, B = (int)l.b, Dir = l.dir, Bend = l.bend }).ToList();
             var lineIds = new HashSet<int>(lines.Select(l => l.Id));
             Func<Ref, bool> refOk = r => r != null && (r.T == "point" ? ids.Contains(r.Id) : r.T == "line" && lineIds.Contains(r.Id));
             var dims = new List<Dim>();
