@@ -23,7 +23,7 @@ namespace SetPressCam
         readonly Dictionary<string, FlatButton> modeButtons = new Dictionary<string, FlatButton>();
         FlatButton btnUndo, btnDelete;
         InputBox sheetW, sheetH, sheetT;
-        SelectBox snap;
+        SelectBox snap, sheetM;
         // 割付の区画
         Panel layoutPanel;
         Label lpWork, lpSummary, lpWarn;
@@ -183,6 +183,16 @@ namespace SetPressCam
             };
             sheetT.Box.Leave += (s, e) => { if (sheetT.Box.Modified) { sheetT.Box.Modified = false; commitT(); } };
             Ui.ConfirmOnEnter(sheetT.Box, () => { sheetT.Box.Modified = false; commitT(); }, () => canvas);
+            // 材質: 「未設定」は null
+            sheetM = new SelectBox(96, new[] { "未設定" }.Concat(Model.MATERIALS));
+            sheetM.Changed += () =>
+            {
+                string v = sheetM.SelectedIndex <= 0 ? null : Model.MATERIALS[sheetM.SelectedIndex - 1];
+                canvas.Focus();
+                if (v == ed.Doc.Sheet.M) { UpdateUi(); return; }
+                ed.Snapshot(); ed.Doc.Sheet.M = v; ed.Changed();
+            };
+            bar.AddGroup(lbl("材質"), sheetM);
             var steps = new[] { 0.1, 1, 5, 10 };
             snap = new SelectBox(72, steps.Select(v => Js.Num(v)));
             int si = Array.IndexOf(steps, settings.Snap);
@@ -681,6 +691,7 @@ namespace SetPressCam
             var doc = ed.Doc;
             if (!sheetW.Box.Focused) { sheetW.Text = Js.Num(doc.Sheet.W); sheetW.Box.Modified = false; }
             if (!sheetH.Box.Focused) { sheetH.Text = Js.Num(doc.Sheet.H); sheetH.Box.Modified = false; }
+            sheetM.SelectedIndex = doc.Sheet.M == null ? 0 : Array.IndexOf(Model.MATERIALS, doc.Sheet.M) + 1;
             if (!sheetT.Box.Focused) { sheetT.Text = doc.Sheet.T == null ? "" : Js.Num(doc.Sheet.T.Value); sheetT.Box.Modified = false; }
             string name = doc.Name != "" ? doc.Name : "名前なし";
             Text = name + (ed.Dirty ? " *" : "") + " - " + APP_NAME;
@@ -729,7 +740,7 @@ namespace SetPressCam
                 if (isNew)
                 {
                     var doc = Model.NewDoc(ed.LastMj);
-                    doc.Sheet = new Sheet { W = ed.Doc.Sheet.W, H = ed.Doc.Sheet.H, T = ed.Doc.Sheet.T };  // 板の大きさは引き継ぐ
+                    doc.Sheet = new Sheet { W = ed.Doc.Sheet.W, H = ed.Doc.Sheet.H, T = ed.Doc.Sheet.T, M = ed.Doc.Sheet.M };  // 板の大きさは引き継ぐ
                     doc.Program = dlg.Program;
                     doc.Tools = dlg.Tools;
                     LoadDoc(doc);

@@ -1136,7 +1136,7 @@ namespace SetPressCam
             Action<string, CodeEdit> addEdit = (text, e) => lines.Add(new CodeLine { Text = text, Edit = e });
             add("; セットプレス CAM v" + version, null, true);
             add("; 図面 " + (Doc.Name != "" ? Doc.Name : "名前なし") + "  板 " + Fmt(Doc.Sheet.W) + " x " + Fmt(Doc.Sheet.H) + " mm", null, true);
-            add("; 板厚 " + (Doc.Sheet.T != null ? Fmt(Doc.Sheet.T.Value) + " mm" : "未設定"), null, true);
+            add("; 板厚 " + (Doc.Sheet.T != null ? Fmt(Doc.Sheet.T.Value) + " mm" : "未設定") + "  材質 " + (Doc.Sheet.M ?? "未設定"), null, true);
             add(Model.ProgramText(Doc.Program), null, false);
             for (int i = 0; i < Doc.Tools.Count; i++) add("; T" + (i + 1) + " " + Model.ToolText(Doc.Tools[i]), null, true);
             // ワークごとに F100〜（マクロ番号）と F110 で囲んでマクロに登録し、F23 で板の上の位置へ呼び出す。

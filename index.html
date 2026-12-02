@@ -23,7 +23,7 @@
   [hidden] { display: none !important; }
   #stage { position: relative; flex: 1; min-width: 0; min-height: 0; }
 </style>
-<link rel="stylesheet" href="style.css?v=0.21.0">
+<link rel="stylesheet" href="style.css?v=0.22.0">
 <!-- ?v= は tools/bump_version.py で書き換える。古い style.css・app.js と組み合わさらないようにするため -->
 </head>
 <body>
@@ -44,6 +44,15 @@
     <label>板 <input id="sheet-w" type="number" inputmode="decimal" min="10" max="5000" aria-label="板の幅"> ×
       <input id="sheet-h" type="number" inputmode="decimal" min="10" max="5000" aria-label="板の高さ"> ×
       t<input id="sheet-t" type="number" inputmode="decimal" min="0.1" max="50" step="any" placeholder="厚さ" aria-label="板厚"> mm</label>
+    <label>材質
+      <select id="sheet-m" aria-label="材質">
+        <option value="">未設定</option>
+        <option>SPCC</option>
+        <option>SECC</option>
+        <option>SUS304</option>
+        <option>SUS430</option>
+        <option>A5052</option>
+      </select></label>
     <label>グリッド
       <select id="snap">
         <option value="0.1">0.1</option>
@@ -167,7 +176,7 @@
   </form>
 </dialog>
 
-<script src="geom.js?v=0.21.0"></script>
-<script src="app.js?v=0.21.0"></script>
+<script src="geom.js?v=0.22.0"></script>
+<script src="app.js?v=0.22.0"></script>
 </body>
 </html>

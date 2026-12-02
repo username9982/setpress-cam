@@ -130,6 +130,7 @@ def cases():
     # 11: 丸の追い抜き（F5）。板厚 6: ピッチは 2 倍の 12 を 10 に抑える。φ20 は φ12 だと半径の差 4 が板厚より小さいので φ8 で抜く
     d = Doc('nibble', [{'shape': 'round', 'w': None, 'h': None, 'd': 12, 'note': ''}, ROUND, rect_tool(20, 10)])
     d.d['sheet']['t'] = 6
+    d.d['sheet']['m'] = 'SUS304'
     d.rect(100, 100, 400, 300)
     d.circle(200, 200, 100)
     d.circle(330, 250, 20)
@@ -163,6 +164,7 @@ def cases():
     # 16: 曲げ線（抜かない）。穴を横切るもの、丸の外形の中のもの、ワークの外のもの
     d = Doc('bends', [rect_tool(20, 10), {'shape': 'round', 'w': None, 'h': None, 'd': 12, 'note': ''}, NONE], mj=0.2)
     d.rect(100, 100, 400, 300)
+    d.d['sheet']['m'] = 'SPCC'
     d.rect(200, 180, 240, 220)
     d.bend((100, 200), (400, 200))
     d.bend((300, 300), (300, 100), 45, False)
@@ -173,6 +175,7 @@ def cases():
     # 12: 板厚 12（10 mm を超えるので追い抜きできない）
     d = Doc('nibble-thick', [{'shape': 'round', 'w': None, 'h': None, 'd': 12, 'note': ''}, NONE, NONE])
     d.d['sheet']['t'] = 12
+    d.d['sheet']['m'] = 'SS400'  # 一覧にない材質は未設定として読む
     d.rect(100, 100, 300, 300)
     d.circle(200, 200, 60)
     out.append(d)

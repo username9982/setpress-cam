@@ -27,6 +27,7 @@ namespace SetPressCam
         public double W { get; set; } = 1000;
         public double H { get; set; } = 500;
         public double? T { get; set; }  // 板厚（mm、未設定は null）
+        public string M { get; set; }   // 材質（MATERIALS のどれか、未設定は null）
     }
 
     public class Point
@@ -169,6 +170,14 @@ namespace SetPressCam
                 Tools = Enumerable.Range(0, TOOL_COUNT).Select(i => EmptyTool()).ToList(),
                 Mj = mj,
             };
+        }
+
+        /// <summary>選べる材質（図面には名前で保存する）</summary>
+        public static readonly string[] MATERIALS = { "SPCC", "SECC", "SUS304", "SUS430", "A5052" };
+        static string MaterialOf(JsonNode n)
+        {
+            string s = n is JsonValue v && v.TryGetValue(out string t) ? t : null;
+            return s != null && Array.IndexOf(MATERIALS, s) >= 0 ? s : null;
         }
 
         public static string Serialize(Doc doc) { return JsonSerializer.Serialize(doc, JSON); }
@@ -384,7 +393,7 @@ namespace SetPressCam
                 Name = d["name"] == null ? "" : Str(d["name"]),
                 Program = IsInt(prog) && prog >= PROGRAM_MIN && prog <= PROGRAM_MAX ? (int)prog : (int?)null,
                 Tools = NormalizeTools(d["tools"]),
-                Sheet = new Sheet { W = Finite(sw) && sw != 0 ? sw : 1000, H = Finite(sh) && sh != 0 ? sh : 500, T = PosNum(sheet["t"]) },
+                Sheet = new Sheet { W = Finite(sw) && sw != 0 ? sw : 1000, H = Finite(sh) && sh != 0 ? sh : 500, T = PosNum(sheet["t"]), M = MaterialOf(sheet["m"]) },
                 Mj = PosNum(d["mj"]) ?? 0,
                 Points = points, Lines = lines, Dims = dims, Layouts = layouts,
                 NextId = Math.Max(Finite(nextId) && nextId != 0 ? (int)nextId : 1, maxId + 1),

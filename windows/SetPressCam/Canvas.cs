@@ -157,7 +157,7 @@ namespace SetPressCam
             }
             g.SmoothingMode = SmoothingMode.AntiAlias;
             using (var p = new Pen(Ui.Hex("#4a5a6a"), 2)) g.DrawRectangle(p, tl.X, tl.Y, sw, sh);
-            string label = "板 " + Js.Num(w) + " × " + Js.Num(h) + " mm" + (doc.Sheet.T != null ? "  板厚 " + Js.Num(doc.Sheet.T.Value) + " mm" : "");
+            string label = "板 " + Js.Num(w) + " × " + Js.Num(h) + " mm" + (doc.Sheet.T != null ? "  板厚 " + Js.Num(doc.Sheet.T.Value) + " mm" : "") + (doc.Sheet.M != null ? "  " + doc.Sheet.M : "");
             using (var b = new SolidBrush(Ui.Hex("#4a5a6a")))
             {
                 var sz = g.MeasureString(label, F13, PointF.Empty, TYPO);
