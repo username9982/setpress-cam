@@ -468,7 +468,48 @@ namespace SetPressCam
             return best == null ? null : new Sel("line", best.Id);
         }
 
-        public static string BendText(Line l) { return (l.Bend.Up ? "山" : "谷") + " " + Fmt(l.Bend.Angle) + "°"; }
+        public string BendText(Line l)
+        {
+            var d = BendDeduct(l);
+            return (l.Bend.Up ? "山" : "谷") + " " + Fmt(l.Bend.Angle) + "°" + (d.V != null ? " 伸 " + Fmt(d.V.Value) : "");
+        }
+
+        // ---- 伸び値（外寸の和 − 展開長）。app.js と同じ ----
+        // 90° の伸び値は 板厚 × f。f はコイニング 1.5（工場の値）、エアベンド 1.8（仮の値。未確認）。
+        // 板厚 2.3 mm 以上か、曲げ線の長さ 800 mm 以上はエアベンド、それ以外はコイニング（曲げ線ごとに変えられる）。
+        // 90° 以外は、内 R を板厚 × r（コイニング 0、エアベンド 1）とみなし、90° の値に合う中立軸の位置 K を求めて
+        //   伸び値 = 板厚 × (2(r + 1)·tan(θ/2) − θ(r + K))   （θ は曲げた量、ラジアン）
+        // で計算する。90° を超える角度は外寸の測り方が工場で違うので計算せず、手で入れてもらう。
+        public class BendMethodInfo { public string Name; public double F, R; }
+        public static readonly Dictionary<string, BendMethodInfo> BEND_METHODS = new Dictionary<string, BendMethodInfo>
+        {
+            ["coin"] = new BendMethodInfo { Name = "コイニング", F = 1.5, R = 0 },
+            ["air"] = new BendMethodInfo { Name = "エアベンド", F = 1.8, R = 1 },
+        };
+        public const double AIR_T = 2.3, AIR_LEN = 800;
+        /// <summary>JavaScript の Math.round(v * 100) / 100</summary>
+        public static double Round2(double v) { return Math.Floor(v * 100 + 0.5) / 100; }
+        public double BendLen(Line l) { var a = P(l.A); var b = P(l.B); return Round(Math.Abs(b.X - a.X) + Math.Abs(b.Y - a.Y)); }
+        public string AutoBendMethod(Line l)
+        {
+            return (Doc.Sheet.T != null && Doc.Sheet.T.Value >= AIR_T - 1e-9) || BendLen(l) >= AIR_LEN - 1e-9 ? "air" : "coin";
+        }
+        public string BendMethod(Line l) { return l.Bend.Method ?? AutoBendMethod(l); }
+        public struct Deduct { public double? V, Calc; public string Why; }
+        public Deduct BendDeduct(Line l)
+        {
+            double? t = Doc.Sheet.T; var m = BEND_METHODS[BendMethod(l)]; double th = l.Bend.Angle;
+            double? calc = null; string why = "";
+            if (t == null) why = "板厚が未設定なので計算できません";
+            else if (th > 90 + 1e-9) why = "90° を超える曲げは計算しません。伸び値を入れてください";
+            else
+            {
+                double k = (2 * (m.R + 1) - m.F) * 2 / Math.PI - m.R;
+                double rad = th * Math.PI / 180;
+                calc = Round2(t.Value * (2 * (m.R + 1) * Math.Tan(rad / 2) - rad * (m.R + k)));
+            }
+            return new Deduct { V = l.Bend.Da ?? calc, Calc = calc, Why = why };
+        }
 
         /// <summary>「曲げ」で選んだ曲げ線（1 本だけ選んでいるとき）</summary>
         public Line SelectedBend()
@@ -478,8 +519,13 @@ namespace SetPressCam
             return l != null && l.Bend != null ? l : null;
         }
 
+        /// <summary>選んだ曲げ線の曲げ方（null は自動）を変える</summary>
+        public void SetBendMethod(string method) { SetBendCore(null, null, true, method, false, null); }
+        /// <summary>選んだ曲げ線の伸び値（null は計算に戻す）を変える。範囲外なら false</summary>
+        public bool SetBendDa(double? da) { return SetBendCore(null, null, false, null, true, da); }
         /// <summary>選んだ曲げ線の角度・向きを変える（次に引く曲げ線も同じにする）。angle が範囲外なら false</summary>
-        public bool SetBend(double? angle, bool? up)
+        public bool SetBend(double? angle, bool? up) { return SetBendCore(angle, up, false, null, false, null); }
+        bool SetBendCore(double? angle, bool? up, bool setMethod, string method, bool setDa, double? da)
         {
             var l = SelectedBend();
             if (l == null) return true;
@@ -491,8 +537,19 @@ namespace SetPressCam
                 next.Angle = v;
             }
             if (up != null) next.Up = up.Value;
-            LastBend = next.Clone();
-            if (next.Angle == l.Bend.Angle && next.Up == l.Bend.Up) { Refreshed?.Invoke(); return true; }
+            if (setMethod) next.Method = method;
+            if (setDa)
+            {
+                if (da != null)
+                {
+                    double v = Round2(da.Value);
+                    if (!(v >= 0 && v <= 50)) { FlashMsg("伸び値は 0 以上 50 以下にしてください"); Refreshed?.Invoke(); return false; }
+                    da = v;
+                }
+                next.Da = da;
+            }
+            LastBend = new Bend { Angle = next.Angle, Up = next.Up };
+            if (next.Angle == l.Bend.Angle && next.Up == l.Bend.Up && next.Method == l.Bend.Method && next.Da == l.Bend.Da) { Refreshed?.Invoke(); return true; }
             Snapshot();
             l.Bend = next;
             Changed();

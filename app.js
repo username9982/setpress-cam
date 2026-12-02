@@ -3,7 +3,7 @@
 // セットプレス CAM — 図形を描いて寸法を決める画面。図形のデータと解き方は geom.js。
 // 座標はすべて mm。内部では板の左下を (0, 0)、Y を上向きに持ち、表示は外形ごとのワーク原点（外形の左上、Y は下へ正）からの値にする。
 
-const APP_VERSION = '0.22.0';
+const APP_VERSION = '0.23.0';
 const STORE_KEY = 'setpress-cam:drawings';   // 保存した図面 { 名前: {savedAt, doc} }
 const CURRENT_KEY = 'setpress-cam:current';  // 作業中の図面（自動保存）
 const UNDO_KEY = 'setpress-cam:undo';  // 作業中の図面の「元に戻す」の履歴（再読み込みしても戻せるように）
@@ -26,7 +26,8 @@ const TOOL_COUNT = 3;  // T1〜T3
 const PROGRAM_MIN = 1, PROGRAM_MAX = 9999;
 
 function emptyTool() { return { shape: 'none', w: null, h: null, d: null, note: '' }; }
-// points: [{id, x, y}]、lines: [{id, a, b, dir:'h'|'v', bend?: {angle, up}}]（bend は曲げ線。抜かない。angle: 曲げ角度 °、up: 山なら true・谷なら false）、
+// points: [{id, x, y}]、lines: [{id, a, b, dir:'h'|'v', bend?: {angle, up, method?, da?}}]（bend は曲げ線。抜かない。angle: 曲げ角度 °、up: 山なら true・谷なら false、
+//   method: 曲げ方 'coin'|'air'（無ければ板厚と長さで決める）、da: 手で入れた伸び値 mm（無ければ計算する））、
 // dims: [{id, axis:'x'|'y', a, b, value, kind, refs:[{t:'point'|'line', id}]}]（b − a = value）、
 // circles: [{id, c: 中心の点, d: 直径}]（丸穴。中心は points の点なので、寸法・移動は点と同じ。丸が無い図面には持たない）
 function newDoc() {
@@ -413,8 +414,38 @@ function drawLine(l) {
   ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
 }
 
-// 曲げ線: 一点鎖線と、線の中ほどに「山 90°」「谷 90°」（水平の線は上、垂直の線は右に書く）
-function bendText(l) { return `${l.bend.up ? '山' : '谷'} ${fmt(l.bend.angle)}°`; }
+// 曲げ線: 一点鎖線と、線の中ほどに「山 90° 伸 2.4」（水平の線は上、垂直の線は右に書く）
+function bendText(l) {
+  const d = bendDeduct(l);
+  return `${l.bend.up ? '山' : '谷'} ${fmt(l.bend.angle)}°${d.v != null ? ` 伸 ${fmt(d.v)}` : ''}`;
+}
+
+// ---- 伸び値（外寸の和 − 展開長） ----
+// 90° の伸び値は 板厚 × f。f はコイニング 1.5（工場の値）、エアベンド 1.8（仮の値。未確認）。
+// 板厚 2.3 mm 以上か、曲げ線の長さ 800 mm 以上はエアベンド、それ以外はコイニング（曲げ線ごとに変えられる）。
+// 90° 以外は、内 R を板厚 × r（コイニング 0、エアベンド 1）とみなし、90° の値に合う中立軸の位置 K を求めて
+//   伸び値 = 板厚 × (2(r + 1)·tan(θ/2) − θ(r + K))   （θ は曲げた量、ラジアン）
+// で計算する。90° を超える角度は外寸の測り方が工場で違うので計算せず、手で入れてもらう。
+const BEND_METHODS = { coin: { name: 'コイニング', f: 1.5, r: 0 }, air: { name: 'エアベンド', f: 1.8, r: 1 } };
+const AIR_T = 2.3, AIR_LEN = 800;
+function bendLen(l) { const a = P(l.a), b = P(l.b); return round(Math.abs(b.x - a.x) + Math.abs(b.y - a.y)); }
+function autoBendMethod(l) {
+  return (doc.sheet.t != null && doc.sheet.t >= AIR_T - 1e-9) || bendLen(l) >= AIR_LEN - 1e-9 ? 'air' : 'coin';
+}
+function bendMethod(l) { return l.bend.method || autoBendMethod(l); }
+// {v: 伸び値 mm か null, calc: 計算した値か null, why: 計算できない理由}
+function bendDeduct(l) {
+  const t = doc.sheet.t, m = BEND_METHODS[bendMethod(l)], th = l.bend.angle;
+  let calc = null, why = '';
+  if (t == null) why = '板厚が未設定なので計算できません';
+  else if (th > 90 + 1e-9) why = '90° を超える曲げは計算しません。伸び値を入れてください';
+  else {
+    const k = (2 * (m.r + 1) - m.f) * 2 / Math.PI - m.r;
+    const rad = th * Math.PI / 180;
+    calc = Math.round(t * (2 * (m.r + 1) * Math.tan(rad / 2) - rad * (m.r + k)) * 100) / 100;
+  }
+  return { v: l.bend.da != null ? l.bend.da : calc, calc, why };
+}
 function drawBend(l) {
   const a = P(l.a), b = P(l.b);
   const [ax, ay] = toScreen(a.x, a.y), [bx, by] = toScreen(b.x, b.y);
@@ -1460,6 +1491,35 @@ function updateBendProps() {
       dirRow.append(b);
     }
     box.append(dirRow);
+    const mRow = document.createElement('div');
+    mRow.className = 'bend-dir bend-method';
+    mRow.innerHTML = '<span class="pl">曲げ方</span>';
+    for (const [m, text] of [['', '自動'], ['coin', 'コイニング'], ['air', 'エアベンド']]) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = text;
+      b.dataset.m = m;
+      b.addEventListener('click', () => setBend({ method: m || undefined }));
+      mRow.append(b);
+    }
+    box.append(mRow);
+    const dl = document.createElement('label');
+    dl.className = 'props-row bend-da';
+    dl.innerHTML = '<span class="pl">伸び値</span><input type="number" inputmode="decimal" step="any" min="0" max="50"><span class="unit">mm</span><button type="button" class="ok">決定</button>';
+    const dInput = dl.querySelector('input');
+    let dDone = false;
+    const dGo = () => { if (dDone) return; dDone = true; setBend({ da: dInput.value.trim() === '' ? undefined : parseFloat(dInput.value) }); };
+    dInput.addEventListener('focus', () => { dDone = false; });
+    dInput.addEventListener('input', () => { dDone = false; });
+    dInput.addEventListener('change', dGo);
+    dInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); dGo(); dInput.blur(); } });
+    const dOk = dl.querySelector('.ok');
+    dOk.addEventListener('pointerdown', (e) => e.preventDefault());
+    dOk.addEventListener('click', (e) => { e.preventDefault(); dDone = false; dGo(); });
+    box.append(dl);
+    const daNote = document.createElement('div');
+    daNote.className = 'props-note bend-da-note';
+    box.append(daNote);
     const note = document.createElement('div');
     note.className = 'props-note';
     note.textContent = '曲げ線は抜きません。位置は「寸法」で、曲げ線と外形の辺を選んで決めます。';
@@ -1478,7 +1538,19 @@ function updateBendProps() {
     `曲げ線 ${lName(l.id)}（${dirName(l)}・長さ ${fmt(round(Math.abs(b.x - a.x) + Math.abs(b.y - a.y)))}）`;
   const input = box.querySelector('input');
   if (document.activeElement !== input) input.value = l.bend.angle;
-  box.querySelectorAll('.bend-dir button').forEach((q) => q.classList.toggle('active', (q.dataset.up === '1') === l.bend.up));
+  box.querySelectorAll('.bend-dir button[data-up]').forEach((q) => q.classList.toggle('active', (q.dataset.up === '1') === l.bend.up));
+  box.querySelectorAll('.bend-method button').forEach((q) => q.classList.toggle('active', q.dataset.m === (l.bend.method || '')));
+  const d = bendDeduct(l), m = bendMethod(l), mm = BEND_METHODS[m];
+  const dInput = box.querySelector('.bend-da input');
+  if (document.activeElement !== dInput) dInput.value = l.bend.da ?? '';
+  dInput.placeholder = d.calc != null ? fmt(d.calc) : '';
+  const how = `${mm.name}${l.bend.method ? '' : '（自動）'}`;
+  const calcText = d.calc != null
+    ? `計算 ${fmt(d.calc)} mm（${how}、90° で板厚 × ${fmt(mm.f)}${m === 'air' ? '。1.8 は仮の値' : ''}）`
+    : `${how}: ${d.why}`;
+  box.querySelector('.bend-da-note').textContent = l.bend.da != null
+    ? `手で入れた値を使います（空にすると計算に戻す）。${calcText}`
+    : `${calcText}。値を入れると、その値を使います。自動は板厚 ${fmt(AIR_T)} mm 以上か長さ ${fmt(AIR_LEN)} mm 以上でエアベンド。`;
 }
 // 選んだ曲げ線の角度・向きを変える（次に引く曲げ線も同じにする）
 function setBend(ch) {
@@ -1489,9 +1561,15 @@ function setBend(ch) {
     if (!(v > 0 && v <= 180)) { flash('曲げ角度は 0 より大きく 180 以下にしてください'); propsSig = ''; updateUi(); return; }
     ch = { angle: v };
   }
+  if ('da' in ch && ch.da !== undefined) {
+    const v = Math.round(ch.da * 100) / 100;
+    if (!(v >= 0 && v <= 50)) { flash('伸び値は 0 以上 50 以下にしてください'); propsSig = ''; updateUi(); return; }
+    ch = { da: v };
+  }
   const next = { ...l.bend, ...ch };
-  lastBend = { ...next };
-  if (next.angle === l.bend.angle && next.up === l.bend.up) { updateUi(); return; }
+  for (const k of ['method', 'da']) if (next[k] === undefined) delete next[k];
+  lastBend = { angle: next.angle, up: next.up };
+  if (JSON.stringify(next) === JSON.stringify(l.bend)) { updateUi(); return; }
   snapshot();
   l.bend = next;
   changed();
@@ -2943,7 +3021,10 @@ function confirmBox(text, okLabel = 'OK') {
 function bendOf(b) {
   if (!b || typeof b !== 'object') return {};
   const a = round(Number(b.angle));
-  return { bend: { angle: a > 0 && a <= 180 ? a : 90, up: b.up !== false } };
+  const da = Number(b.da);
+  return { bend: { angle: a > 0 && a <= 180 ? a : 90, up: b.up !== false,
+    ...(b.method === 'coin' || b.method === 'air' ? { method: b.method } : {}),
+    ...(b.da != null && Number.isFinite(da) && da >= 0 && da <= 50 ? { da: Math.round(da * 100) / 100 } : {}) } };
 }
 // 保存データを読み込む。v0.4 までの四角穴（rects）はテスト用だったので読み込まない。
 function loadDoc(d) {

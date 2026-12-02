@@ -171,6 +171,14 @@ def cases():
     d.circle(600, 200, 100)
     d.bend((551.011, 210), (648.989, 210), 120)
     d.bend((700, 400), (800, 400))
+    d.d['lines'][-1]['bend']['method'] = 'air'  # 曲げ方を決めたもの
+    d.bend((100, 50), (950, 50), 30)  # 長さ 800 以上（自動でエアベンド）
+    d.bend((450, 100), (450, 300), 60)
+    d.d['lines'][-1]['bend']['da'] = 1.234  # 手で入れた伸び値（0.01 に丸める）
+    d.bend((500, 100), (500, 300), 150, False)
+    d.d['lines'][-1]['bend'].update({'method': 'coin', 'da': 3})
+    d.bend((520, 100), (520, 300), 90)
+    d.d['lines'][-1]['bend'].update({'method': 'bad', 'da': -1})  # おかしな値は読まない
     out.append(d)
     # 12: 板厚 12（10 mm を超えるので追い抜きできない）
     d = Doc('nibble-thick', [{'shape': 'round', 'w': None, 'h': None, 'd': 12, 'note': ''}, NONE, NONE])

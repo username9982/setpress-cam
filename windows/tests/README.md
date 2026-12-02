@@ -39,3 +39,4 @@ v0.20.0 では、丸の外形の図面（round-outer、round-outer-2、x-min）�
 v0.20.1 では、X20 の注意を確かめる図面（x-min）を加えた 16 個の図面でコード 825 行と割り付けた図面が一致した。
 v0.21.0 では、曲げ線の図面（bends）を加えた 17 個の図面でコード 882 行と割り付けた図面が一致した（曲げ線は割付・コードに入らず、図面の JSON には同じ形で残る）。
 v0.22.0 では、材質（bends は SPCC、nibble は SUS304、nibble-thick は一覧にない SS400 で未設定として読む）を加えた 17 個の図面でコード 882 行と割り付けた図面が一致し、Windows 版が書いた図面を Web 版で読み直しても同じ JSON になった。
+v0.23.0 では、曲げ方（method）と手で入れた伸び値（da）を持つ曲げ線を bends に加え、17 個の図面でコード 882 行と割り付けた図面が一致した。伸び値は `SetPressCam.exe --bendtext windows/build/cases.json windows/build/cs_bend.txt`（曲げ線ごとに板厚 7 通り × 角度 9 通りの表示と計算値）を Web 版の `bendText` / `bendDeduct` で作った同じ形の文と比べ、504 行すべて一致した。

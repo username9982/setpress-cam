@@ -568,6 +568,49 @@ namespace SetPressCam
                     dirRow.Controls.Add(b);
                 }
                 add(dirRow);
+                // 曲げ方（自動・コイニング・エアベンド）
+                var mRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Color.White };
+                mRow.Controls.Add(rowLabel("曲げ方", Ui.S(36)));
+                foreach (var (m, text) in new[] { ("", "自動"), ("coin", "コイニング"), ("air", "エアベンド") })
+                {
+                    var b = new FlatButton(text, null, 36, 0, 10, 14) { Name = "m-" + m };
+                    b.Margin = new Padding(0, 0, Ui.S(6), 0);
+                    string mm = m == "" ? null : m;
+                    b.Pressed += () => BeginInvoke(new Action(() => ed.SetBendMethod(mm)));
+                    mRow.Controls.Add(b);
+                }
+                add(mRow);
+                // 伸び値（空なら計算した値）
+                var dRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Color.White };
+                var dBox = new InputBox(100);
+                dBox.Box.Name = "da";
+                dRow.Controls.Add(rowLabel("伸び値", dBox.Height));
+                dBox.Margin = new Padding(0, 0, Ui.S(6), 0);
+                dRow.Controls.Add(dBox);
+                var dUnit = Ui.Label("mm", Ui.F(14), Ui.NOTE);
+                dUnit.Margin = new Padding(0, (dBox.Height - dUnit.PreferredHeight) / 2, Ui.S(6), 0);
+                dRow.Controls.Add(dUnit);
+                var dOk = new FlatButton("決定", null, 36, 0, 10, 14);
+                dOk.Margin = new Padding(0, (dBox.Height - dOk.Height) / 2, 0, 0);
+                dRow.Controls.Add(dOk);
+                Action dGo = () =>
+                {
+                    string s = dBox.Text.Trim();
+                    double v = s == "" ? 0 : ParseFloat(s);
+                    dBox.Box.Modified = false;
+                    BeginInvoke(new Action(() =>
+                    {
+                        if (double.IsNaN(v)) { propsSig = ""; UpdateUi(); }
+                        else if (!ed.SetBendDa(s == "" ? (double?)null : v)) { propsSig = ""; UpdateUi(); }
+                    }));
+                };
+                dBox.Box.Leave += (s, e) => { if (dBox.Box.Modified) dGo(); };
+                Ui.ConfirmOnEnter(dBox.Box, dGo, () => canvas);
+                dOk.Pressed += dGo;
+                add(dRow);
+                var daNote = Ui.Para("", 13, Ui.NOTE, 300);
+                daNote.Name = "daNote";
+                add(daNote);
                 add(Ui.Para("曲げ線は抜きません。位置は「寸法」で、曲げ線と外形の辺を選んで決めます。", 13, Ui.NOTE, 300));
                 var del = new FlatButton("曲げ線を消す", Ui.DANGER);
                 del.Pressed += () => BeginInvoke(new Action(() => ed.DeleteSelected()));
@@ -583,6 +626,22 @@ namespace SetPressCam
             if (props.Controls.Find("angle", true).FirstOrDefault() is TextBox ab && !ab.Focused) { ab.Text = Js.Num(l.Bend.Angle); ab.Modified = false; }
             if (props.Controls.Find("up", true).FirstOrDefault() is FlatButton bu) bu.Active = l.Bend.Up;
             if (props.Controls.Find("down", true).FirstOrDefault() is FlatButton bd) bd.Active = !l.Bend.Up;
+            foreach (var m in new[] { "", "coin", "air" })
+                if (props.Controls.Find("m-" + m, true).FirstOrDefault() is FlatButton bm) bm.Active = (l.Bend.Method ?? "") == m;
+            var dd = ed.BendDeduct(l); var mi = Editor.BEND_METHODS[ed.BendMethod(l)];
+            if (props.Controls.Find("da", true).FirstOrDefault() is TextBox db)
+            {
+                if (!db.Focused) { db.Text = l.Bend.Da == null ? "" : Js.Num(l.Bend.Da.Value); db.Modified = false; }
+                db.PlaceholderText = dd.Calc != null ? Editor.Fmt(dd.Calc.Value) : "";
+            }
+            string how = mi.Name + (l.Bend.Method != null ? "" : "（自動）");
+            string calcText = dd.Calc != null
+                ? "計算 " + Editor.Fmt(dd.Calc.Value) + " mm（" + how + "、90° で板厚 × " + Editor.Fmt(mi.F) + (ed.BendMethod(l) == "air" ? "。1.8 は仮の値" : "") + "）"
+                : how + ": " + dd.Why;
+            if (props.Controls.Find("daNote", true).FirstOrDefault() is Label dn)
+                dn.Text = l.Bend.Da != null
+                    ? "手で入れた値を使います（空にすると計算に戻す）。" + calcText
+                    : calcText + "。値を入れると、その値を使います。自動は板厚 " + Editor.Fmt(Editor.AIR_T) + " mm 以上か長さ " + Editor.Fmt(Editor.AIR_LEN) + " mm 以上でエアベンド。";
             PlaceProps();
             props.BringToFront();
         }

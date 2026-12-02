@@ -239,7 +239,7 @@ namespace SetPressCam
             var col = s ? COLOR.Selected : COLOR.Bend;
             float w = s ? 3.5f : 2f;
             using (var p = new Pen(col, w) { DashPattern = new[] { 14 / w, 4 / w, 3 / w, 4 / w } }) g.DrawLine(p, a, b);
-            string t = Editor.BendText(l);
+            string t = ed.BendText(l);
             var sz = g.MeasureString(t, F13B, PointF.Empty, TYPO);
             float mx = (a.X + b.X) / 2, my = (a.Y + b.Y) / 2;
             using (var br = new SolidBrush(col))

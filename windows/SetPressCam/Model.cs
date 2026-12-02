@@ -52,7 +52,9 @@ namespace SetPressCam
     {
         public double Angle { get; set; }
         public bool Up { get; set; }
-        public Bend Clone() { return new Bend { Angle = Angle, Up = Up }; }
+        public string Method { get; set; }  // 曲げ方 "coin" | "air"（null なら板厚と長さで決める）
+        public double? Da { get; set; }      // 手で入れた伸び値 mm（null なら計算する）
+        public Bend Clone() { return new Bend { Angle = Angle, Up = Up, Method = Method, Da = Da }; }
     }
 
     /// <summary>丸（丸穴）。中心は points の点なので、寸法・移動は点と同じ。</summary>
@@ -280,7 +282,10 @@ namespace SetPressCam
             if (!(n is JsonObject b)) return null;
             double a = Js.R3(Num(b["angle"]));
             bool up = !(b["up"] is JsonValue v && v.TryGetValue(out bool f) && !f);
-            return new Bend { Angle = a > 0 && a <= 180 ? a : 90, Up = up };
+            string m = b["method"] is JsonValue mv && mv.TryGetValue(out string ms) && (ms == "coin" || ms == "air") ? ms : null;
+            double da = b["da"] == null ? double.NaN : Num(b["da"]);
+            return new Bend { Angle = a > 0 && a <= 180 ? a : 90, Up = up, Method = m,
+                Da = Finite(da) && da >= 0 && da <= 50 ? Editor.Round2(da) : (double?)null };
         }
 
         /// <summary>保存データを読み込む（app.js の loadDoc）。形が違えば例外。</summary>

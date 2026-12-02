@@ -218,6 +218,7 @@ input[type=number], input[type=text], select {
 #props .bend-dir { display: flex; align-items: center; gap: 6px; }
 #props .bend-dir .pl { min-width: 8em; }
 #props .bend-dir button { min-height: 36px; min-width: 56px; padding: 0 10px; font-size: 14px; }
+#props .bend-method button { min-width: 0; }
 
 #status {
   display: flex;
